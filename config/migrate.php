@@ -1,44 +1,38 @@
 <?php
-// Safe incremental migration for existing demo DB
-$hasCompanies = $pdo->query("SHOW TABLES LIKE 'companies'")->fetch();
-if (!$hasCompanies) {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `companies` (
-        `id` INT AUTO_INCREMENT PRIMARY KEY,
-        `name` VARCHAR(120) NOT NULL UNIQUE,
-        `notes` VARCHAR(255) DEFAULT NULL,
-        `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB");
+// Automatic Migration Runner
+// Tracks executed migrations in `migrations` table and automatically runs any new files in /migrations/*.php
 
-    // Check if products.company_id column exists
-    $colCheck = $pdo->query("SHOW COLUMNS FROM `products` LIKE 'company_id'")->fetch();
-    if (!$colCheck) {
-        $pdo->exec("ALTER TABLE `products` ADD COLUMN `company_id` INT DEFAULT NULL AFTER `brand`, ADD CONSTRAINT `fk_prod_comp` FOREIGN KEY (`company_id`) REFERENCES `companies`(`id`) ON DELETE SET NULL");
+$pdo->exec("CREATE TABLE IF NOT EXISTS `migrations` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `migration` VARCHAR(180) NOT NULL UNIQUE,
+    `batch` INT NOT NULL DEFAULT 1,
+    `executed_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+$executed = $pdo->query("SELECT migration FROM migrations")->fetchAll(PDO::FETCH_COLUMN);
+$executedMap = array_flip($executed);
+
+$migrationFiles = glob(__DIR__ . '/../migrations/*.php');
+if ($migrationFiles) {
+    sort($migrationFiles, SORT_STRING);
+    $pending = [];
+    foreach ($migrationFiles as $file) {
+        $name = basename($file);
+        if (!isset($executedMap[$name])) {
+            $pending[$name] = $file;
+        }
     }
 
-    // Backfill companies from existing products.brand
-    $brands = $pdo->query("SELECT DISTINCT TRIM(brand) as b FROM products WHERE brand IS NOT NULL AND TRIM(brand) != ''")->fetchAll(PDO::FETCH_COLUMN);
-    $insComp = $pdo->prepare("INSERT IGNORE INTO companies (name) VALUES (?)");
-    foreach ($brands as $b) {
-        $insComp->execute([$b]);
-    }
-    $pdo->exec("UPDATE products p JOIN companies c ON TRIM(p.brand) = c.name SET p.company_id = c.id WHERE p.company_id IS NULL");
-}
+    if (!empty($pending)) {
+        $nextBatch = (int)$pdo->query("SELECT COALESCE(MAX(batch), 0) + 1 FROM migrations")->fetchColumn();
+        $insMig = $pdo->prepare("INSERT INTO migrations (migration, batch) VALUES (?, ?)");
 
-$hasExpCat = $pdo->query("SHOW TABLES LIKE 'expense_categories'")->fetch();
-if (!$hasExpCat) {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `expense_categories` (
-        `id` INT AUTO_INCREMENT PRIMARY KEY,
-        `name` VARCHAR(100) NOT NULL UNIQUE
-    ) ENGINE=InnoDB");
-
-    $defaultExpCats = ['Shop Rent', 'Electricity / Bills', 'Staff Salary', 'Freight / Bilty', 'Tea & Refreshment', 'Maintenance', 'Miscellaneous'];
-    $insExpCat = $pdo->prepare("INSERT IGNORE INTO expense_categories (name) VALUES (?)");
-    foreach ($defaultExpCats as $ec) {
-        $insExpCat->execute([$ec]);
-    }
-    // Also include any existing categories from expenses table
-    $existingExpCats = $pdo->query("SELECT DISTINCT TRIM(category) FROM expenses WHERE category IS NOT NULL AND TRIM(category) != ''")->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($existingExpCats as $ec) {
-        $insExpCat->execute([$ec]);
+        foreach ($pending as $name => $file) {
+            $runner = require $file;
+            if (is_callable($runner)) {
+                $runner($pdo);
+            }
+            $insMig->execute([$name, $nextBatch]);
+        }
     }
 }
