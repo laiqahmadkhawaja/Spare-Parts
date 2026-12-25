@@ -16,6 +16,9 @@ if (isset($_GET['delete'])) {
         } else {
             recalculate_supplier_balance($pdo, (int)$pay['party_id']);
         }
+        if (!empty($pay['account_id'])) {
+            recalculate_account_balance($pdo, (int)$pay['account_id']);
+        }
         set_flash('success', "Payment {$pay['payment_no']} deleted and Khata updated.");
     }
     redirect('payments.php');
@@ -28,17 +31,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
     $date = $_POST['payment_date'] ?: date('Y-m-d');
     $amount = (float)$_POST['amount'];
     $method = trim($_POST['payment_method'] ?? 'Cash');
+    $accountId = !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null;
     $refNo = trim($_POST['reference_no'] ?? '');
     $notes = trim($_POST['notes'] ?? '');
 
     if ($partyId > 0 && $amount > 0) {
+        $oldAccountId = null;
         if ($id > 0) {
-            $old = $pdo->prepare("SELECT party_type, party_id FROM payments WHERE id = ?");
+            $old = $pdo->prepare("SELECT party_type, party_id, account_id FROM payments WHERE id = ?");
             $old->execute([$id]);
             $oldRow = $old->fetch();
+            $oldAccountId = !empty($oldRow['account_id']) ? (int)$oldRow['account_id'] : null;
 
-            $pdo->prepare("UPDATE payments SET party_type=?, party_id=?, payment_date=?, amount=?, payment_method=?, reference_no=?, notes=? WHERE id=?")
-                ->execute([$partyType, $partyId, $date, $amount, $method, $refNo, $notes, $id]);
+            $pdo->prepare("UPDATE payments SET party_type=?, party_id=?, payment_date=?, amount=?, payment_method=?, account_id=?, reference_no=?, notes=? WHERE id=?")
+                ->execute([$partyType, $partyId, $date, $amount, $method, $accountId, $refNo, $notes, $id]);
 
             if ($oldRow) {
                 $oldRow['party_type'] === 'customer'
@@ -48,8 +54,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
             set_flash('success', 'Payment updated & Khata recalculated.');
         } else {
             $payNo = generate_code($pdo, 'payments', 'payment_no', 'PAY');
-            $pdo->prepare("INSERT INTO payments (payment_no, party_type, party_id, payment_date, amount, payment_method, reference_no, notes) VALUES (?,?,?,?,?,?,?,?)")
-                ->execute([$payNo, $partyType, $partyId, $date, $amount, $method, $refNo, $notes]);
+            $pdo->prepare("INSERT INTO payments (payment_no, party_type, party_id, payment_date, amount, payment_method, account_id, reference_no, notes) VALUES (?,?,?,?,?,?,?,?,?)")
+                ->execute([$payNo, $partyType, $partyId, $date, $amount, $method, $accountId, $refNo, $notes]);
             set_flash('success', "Payment {$payNo} recorded.");
         }
 
@@ -57,6 +63,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
             recalculate_customer_balance($pdo, $partyId);
         } else {
             recalculate_supplier_balance($pdo, $partyId);
+        }
+        if ($oldAccountId && $oldAccountId !== $accountId) {
+            recalculate_account_balance($pdo, $oldAccountId);
+        }
+        if ($accountId) {
+            recalculate_account_balance($pdo, $accountId);
         }
     }
     redirect('payments.php');
@@ -75,6 +87,7 @@ $payments = $pdo->query("SELECT p.*,
 
 $customers = $pdo->query("SELECT id, name, current_balance FROM customers ORDER BY name")->fetchAll();
 $suppliers = $pdo->query("SELECT id, name, current_balance FROM suppliers ORDER BY name")->fetchAll();
+$accounts = get_accounts($pdo);
 
 include 'includes/header.php';
 ?>
@@ -160,18 +173,26 @@ include 'includes/header.php';
                         <input type="date" name="payment_date" id="payDate" class="form-control" value="<?= date('Y-m-d') ?>">
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Method</label>
-                        <select name="payment_method" id="payMethod" class="form-select">
-                            <option>Cash</option>
-                            <option>Bank Transfer</option>
-                            <option>JazzCash / Easypaisa</option>
+                        <label class="form-label small fw-semibold">Payment Method</label>
+                        <select name="payment_method" id="payMethod" class="form-select" onchange="syncAccountByPaymentMethod(this.value, 'payAccountId')">
+                            <?php foreach (get_payment_methods(false) as $pm): ?>
+                                <option value="<?= $pm ?>"><?= $pm ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Account (Cash / JazzCash / Bank)</label>
+                        <select name="account_id" id="payAccountId" class="form-select" required>
+                            <?php foreach ($accounts as $acc): ?>
+                                <option value="<?= $acc['id'] ?>" data-type="<?= e($acc['account_type']) ?>"><?= e($acc['account_name']) ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold">Reference #</label>
                         <input type="text" name="reference_no" id="payRef" class="form-control" placeholder="Cheque / Trx ID">
                     </div>
-                    <div class="col-12">
+                    <div class="col-md-6">
                         <label class="form-label small fw-semibold">Notes</label>
                         <input type="text" name="notes" id="payNotes" class="form-control">
                     </div>
@@ -211,6 +232,11 @@ function openPayModal(p = null) {
     document.getElementById('payAmount').value = p ? p.amount : '';
     document.getElementById('payDate').value = p ? p.payment_date : '<?= date('Y-m-d') ?>';
     document.getElementById('payMethod').value = p ? p.payment_method : 'Cash';
+    if (p && p.account_id) {
+        document.getElementById('payAccountId').value = p.account_id;
+    } else {
+        syncAccountByPaymentMethod(document.getElementById('payMethod').value, 'payAccountId');
+    }
     document.getElementById('payRef').value = p ? (p.reference_no || '') : '';
     document.getElementById('payNotes').value = p ? (p.notes || '') : '';
     new bootstrap.Modal(document.getElementById('payModal')).show();

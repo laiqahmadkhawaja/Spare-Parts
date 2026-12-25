@@ -17,13 +17,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['receive_payment'])) {
     $amount = (float)$_POST['amount'];
     $date = $_POST['payment_date'] ?: date('Y-m-d');
     $method = trim($_POST['payment_method'] ?? 'Cash');
+    $accountId = !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null;
     $notes = trim($_POST['notes'] ?? '');
 
     if ($amount > 0) {
         $payNo = generate_code($pdo, 'payments', 'payment_no', 'PAY');
-        $pdo->prepare("INSERT INTO payments (payment_no, party_type, party_id, payment_date, amount, payment_method, notes) VALUES (?,?,?,?,?,?,?)")
-            ->execute([$payNo, 'customer', $id, $date, $amount, $method, $notes]);
+        $pdo->prepare("INSERT INTO payments (payment_no, party_type, party_id, payment_date, amount, payment_method, account_id, notes) VALUES (?,?,?,?,?,?,?,?)")
+            ->execute([$payNo, 'customer', $id, $date, $amount, $method, $accountId, $notes]);
         recalculate_customer_balance($pdo, $id);
+        if ($accountId) recalculate_account_balance($pdo, $accountId);
         set_flash('success', "Payment {$payNo} recorded.");
     }
     redirect("customer_ledger.php?id={$id}");
@@ -166,10 +168,18 @@ include 'includes/header.php';
                 </div>
                 <div class="mb-2">
                     <label class="form-label small fw-semibold">Method</label>
-                    <select name="payment_method" class="form-select">
-                        <option>Cash</option>
-                        <option>Bank Transfer</option>
-                        <option>JazzCash / Easypaisa</option>
+                    <select name="payment_method" id="clPayMethod" class="form-select" onchange="syncAccountByPaymentMethod(this.value, 'clAccountId')">
+                        <?php foreach (get_payment_methods(false) as $pm): ?>
+                            <option value="<?= $pm ?>"><?= $pm ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Account</label>
+                    <select name="account_id" id="clAccountId" class="form-select" required>
+                        <?php foreach (get_accounts($pdo) as $acc): ?>
+                            <option value="<?= $acc['id'] ?>" data-type="<?= e($acc['account_type']) ?>"><?= e($acc['account_name']) ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="mb-2">

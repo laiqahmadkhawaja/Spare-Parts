@@ -26,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $freight = (float)($_POST['freight_charges'] ?? 0);
     $paidAmount = (float)($_POST['paid_amount'] ?? 0);
     $paymentMethod = trim($_POST['payment_method'] ?? 'Cash');
+    $accountId = !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null;
     $notes = trim($_POST['notes'] ?? '');
 
     $prodIds = $_POST['product_id'] ?? [];
@@ -55,9 +56,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $pdo->beginTransaction();
         $oldSupplierId = null;
+        $oldAccountId = null;
 
         if ($editId > 0 && $editPurchase) {
             $oldSupplierId = $editPurchase['supplier_id'] ? (int)$editPurchase['supplier_id'] : null;
+            $oldAccountId = !empty($editPurchase['account_id']) ? (int)$editPurchase['account_id'] : null;
             $oldItems = $pdo->prepare("SELECT product_id, qty FROM purchase_items WHERE purchase_id = ?");
             $oldItems->execute([$editId]);
             $deduct = $pdo->prepare("UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?");
@@ -65,13 +68,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($oi['product_id']) $deduct->execute([(float)$oi['qty'], (int)$oi['product_id']]);
             }
             $pdo->prepare("DELETE FROM purchase_items WHERE purchase_id = ?")->execute([$editId]);
-            $pdo->prepare("UPDATE purchases SET supplier_id=?, purchase_date=?, subtotal=?, discount=?, freight_charges=?, grand_total=?, paid_amount=?, due_amount=?, payment_method=?, notes=? WHERE id=?")
-                ->execute([$supplierId, $purchaseDate, $subtotal, $discount, $freight, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $notes, $editId]);
+            $pdo->prepare("UPDATE purchases SET supplier_id=?, purchase_date=?, subtotal=?, discount=?, freight_charges=?, grand_total=?, paid_amount=?, due_amount=?, payment_method=?, account_id=?, notes=? WHERE id=?")
+                ->execute([$supplierId, $purchaseDate, $subtotal, $discount, $freight, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $accountId, $notes, $editId]);
             $purId = $editId;
         } else {
             $purNo = generate_code($pdo, 'purchases', 'purchase_no', 'PUR');
-            $pdo->prepare("INSERT INTO purchases (purchase_no, supplier_id, purchase_date, subtotal, discount, freight_charges, grand_total, paid_amount, due_amount, payment_method, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-                ->execute([$purNo, $supplierId, $purchaseDate, $subtotal, $discount, $freight, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $notes]);
+            $pdo->prepare("INSERT INTO purchases (purchase_no, supplier_id, purchase_date, subtotal, discount, freight_charges, grand_total, paid_amount, due_amount, payment_method, account_id, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+                ->execute([$purNo, $supplierId, $purchaseDate, $subtotal, $discount, $freight, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $accountId, $notes]);
             $purId = (int)$pdo->lastInsertId();
         }
 
@@ -92,6 +95,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($supplierId) {
             recalculate_supplier_balance($pdo, $supplierId);
         }
+        if ($oldAccountId && $oldAccountId !== $accountId) {
+            recalculate_account_balance($pdo, $oldAccountId);
+        }
+        if ($accountId) {
+            recalculate_account_balance($pdo, $accountId);
+        }
 
         $pdo->commit();
         set_flash('success', $editId ? 'Purchase updated!' : 'Purchase saved & stock added.');
@@ -105,6 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $pageTitle = $editId ? "Edit Purchase ({$editPurchase['purchase_no']})" : 'New Purchase (Stock-In)';
 $products = $pdo->query("SELECT id, name, part_number, purchase_price FROM products ORDER BY name")->fetchAll();
 $suppliers = $pdo->query("SELECT id, name, company_name FROM suppliers ORDER BY name")->fetchAll();
+$accounts = get_accounts($pdo);
 
 include 'includes/header.php';
 ?>
@@ -117,7 +127,7 @@ include 'includes/header.php';
     <div class="card-body">
         <form method="POST">
             <div class="row g-3 mb-3">
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Supplier</label>
                     <select name="supplier_id" class="form-select">
                         <option value="">Cash Supplier (No Khata)</option>
@@ -128,15 +138,24 @@ include 'includes/header.php';
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Purchase Date</label>
                     <input type="date" name="purchase_date" class="form-control" value="<?= e($editPurchase['purchase_date'] ?? date('Y-m-d')) ?>">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Payment Method</label>
-                    <select name="payment_method" class="form-select">
-                        <?php foreach (['Cash','Bank Transfer','Credit / Udhaar'] as $pm): ?>
-                            <option value="<?= $pm ?>" <?= ($editPurchase['payment_method'] ?? '') === $pm ? 'selected' : '' ?>><?= $pm ?></option>
+                    <select name="payment_method" id="purPayMethod" class="form-select" onchange="syncAccountByPaymentMethod(this.value, 'purAccountId')">
+                        <?php foreach (get_payment_methods(true) as $pm): ?>
+                            <option value="<?= $pm ?>" <?= ($editPurchase['payment_method'] ?? 'Cash') === $pm ? 'selected' : '' ?>><?= $pm ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold">Paid From Account</label>
+                    <select name="account_id" id="purAccountId" class="form-select">
+                        <option value="">-- None --</option>
+                        <?php foreach ($accounts as $acc): ?>
+                            <option value="<?= $acc['id'] ?>" data-type="<?= e($acc['account_type']) ?>" <?= (($editPurchase['account_id'] ?? '') == $acc['id']) ? 'selected' : '' ?>><?= e($acc['account_name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -254,6 +273,9 @@ function calcPurchase() {
     document.getElementById('purGrand').value = Math.max(0, sub - disc + freight);
 }
 calcPurchase();
+<?php if (!$editId || empty($editPurchase['account_id'])): ?>
+document.addEventListener('DOMContentLoaded', () => syncAccountByPaymentMethod(document.getElementById('purPayMethod').value, 'purAccountId'));
+<?php endif; ?>
 </script>
 
 <?php include 'includes/footer.php'; ?>

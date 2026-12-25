@@ -25,6 +25,9 @@ if (isset($_GET['delete'])) {
         if ($sale['customer_id']) {
             recalculate_customer_balance($pdo, (int)$sale['customer_id']);
         }
+        if (!empty($sale['account_id'])) {
+            recalculate_account_balance($pdo, (int)$sale['account_id']);
+        }
         $pdo->commit();
         set_flash('success', "Bill {$sale['invoice_no']} deleted and stock/Khata restored.");
     }

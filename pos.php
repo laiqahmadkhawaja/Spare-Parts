@@ -28,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_bill'])) {
     $extraCharges = (float)($_POST['extra_charges'] ?? 0);
     $paidAmount = (float)($_POST['paid_amount'] ?? 0);
     $paymentMethod = trim($_POST['payment_method'] ?? 'Cash');
+    $accountId = !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null;
     $notes = trim($_POST['notes'] ?? '');
     $itemsJson = $_POST['items_json'] ?? '[]';
     $items = json_decode($itemsJson, true);
@@ -47,9 +48,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_bill'])) {
     try {
         $pdo->beginTransaction();
         $oldCustomerId = null;
+        $oldAccountId = null;
 
         if ($editId > 0 && $editSale) {
             $oldCustomerId = $editSale['customer_id'] ? (int)$editSale['customer_id'] : null;
+            $oldAccountId = !empty($editSale['account_id']) ? (int)$editSale['account_id'] : null;
             // Restore old stock
             $oldItems = $pdo->prepare("SELECT product_id, qty FROM sale_items WHERE sale_id = ?");
             $oldItems->execute([$editId]);
@@ -61,13 +64,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_bill'])) {
             }
             $pdo->prepare("DELETE FROM sale_items WHERE sale_id = ?")->execute([$editId]);
 
-            $updSale = $pdo->prepare("UPDATE sales SET customer_id=?, sale_type=?, sale_date=?, subtotal=?, discount=?, extra_charges=?, grand_total=?, paid_amount=?, due_amount=?, payment_method=?, notes=? WHERE id=?");
-            $updSale->execute([$customerId, $saleType, $saleDate, $subtotal, $discount, $extraCharges, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $notes, $editId]);
+            $updSale = $pdo->prepare("UPDATE sales SET customer_id=?, sale_type=?, sale_date=?, subtotal=?, discount=?, extra_charges=?, grand_total=?, paid_amount=?, due_amount=?, payment_method=?, account_id=?, notes=? WHERE id=?");
+            $updSale->execute([$customerId, $saleType, $saleDate, $subtotal, $discount, $extraCharges, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $accountId, $notes, $editId]);
             $saleId = $editId;
         } else {
             $invoiceNo = generate_code($pdo, 'sales', 'invoice_no', 'INV');
-            $insSale = $pdo->prepare("INSERT INTO sales (invoice_no, customer_id, sale_type, sale_date, subtotal, discount, extra_charges, grand_total, paid_amount, due_amount, payment_method, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
-            $insSale->execute([$invoiceNo, $customerId, $saleType, $saleDate, $subtotal, $discount, $extraCharges, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $notes]);
+            $insSale = $pdo->prepare("INSERT INTO sales (invoice_no, customer_id, sale_type, sale_date, subtotal, discount, extra_charges, grand_total, paid_amount, due_amount, payment_method, account_id, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            $insSale->execute([$invoiceNo, $customerId, $saleType, $saleDate, $subtotal, $discount, $extraCharges, $grandTotal, $paidAmount, $dueAmount, $paymentMethod, $accountId, $notes]);
             $saleId = (int)$pdo->lastInsertId();
         }
 
@@ -95,6 +98,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_bill'])) {
         if ($customerId) {
             recalculate_customer_balance($pdo, $customerId);
         }
+        if ($oldAccountId && $oldAccountId !== $accountId) {
+            recalculate_account_balance($pdo, $oldAccountId);
+        }
+        if ($accountId) {
+            recalculate_account_balance($pdo, $accountId);
+        }
 
         $pdo->commit();
         set_flash('success', $editId ? 'Bill updated successfully!' : 'Bill created successfully!');
@@ -114,6 +123,7 @@ $pageTitle = $editId ? "Edit Bill ({$editSale['invoice_no']})" : 'Point of Sale 
 $products = $pdo->query("SELECT p.*, c.name as category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id ORDER BY p.name ASC")->fetchAll();
 $categories = $pdo->query("SELECT * FROM categories ORDER BY name ASC")->fetchAll();
 $customers = $pdo->query("SELECT * FROM customers ORDER BY name ASC")->fetchAll();
+$accounts = get_accounts($pdo);
 
 include 'includes/header.php';
 ?>
@@ -262,18 +272,30 @@ include 'includes/header.php';
 
                 <!-- Payment -->
                 <div class="row g-2 mb-2">
-                    <div class="col-6">
+                    <div class="col-4">
                         <label class="small fw-semibold">Paid Amount</label>
                         <div class="input-group input-group-sm">
                             <input type="number" step="0.01" name="paid_amount" id="paidInput" class="form-control fw-bold" value="<?= (float)($editSale['paid_amount'] ?? 0) ?>" oninput="recalcTotals()">
                             <button type="button" class="btn btn-outline-success" onclick="payFull()" title="Full Cash">Full</button>
                         </div>
                     </div>
-                    <div class="col-6">
+                    <div class="col-4">
                         <label class="small fw-semibold">Payment Method</label>
-                        <select name="payment_method" class="form-select form-select-sm">
-                            <?php foreach (['Cash','Bank Transfer','JazzCash / Easypaisa','Credit / Udhaar'] as $pm): ?>
-                                <option value="<?= $pm ?>" <?= ($editSale['payment_method'] ?? '') === $pm ? 'selected' : '' ?>><?= $pm ?></option>
+                        <select name="payment_method" id="posPayMethod" class="form-select form-select-sm" onchange="syncAccountByPaymentMethod(this.value, 'posAccountId')">
+                            <?php foreach (get_payment_methods(true) as $pm): ?>
+                                <option value="<?= $pm ?>" <?= ($editSale['payment_method'] ?? 'Cash') === $pm ? 'selected' : '' ?>><?= $pm ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="small fw-semibold">Account</label>
+                        <select name="account_id" id="posAccountId" class="form-select form-select-sm">
+                            <option value="">-- None --</option>
+                            <?php foreach ($accounts as $acc): ?>
+                                <option value="<?= $acc['id'] ?>" data-type="<?= e($acc['account_type']) ?>"
+                                    <?= (($editSale['account_id'] ?? '') == $acc['id']) ? 'selected' : '' ?>>
+                                    <?= e($acc['account_name']) ?>
+                                </option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -480,6 +502,9 @@ function escapeHtml(text) {
 // Initialize
 onSaleTypeChange(false);
 renderCart();
+<?php if (!$editId || empty($editSale['account_id'])): ?>
+syncAccountByPaymentMethod(document.getElementById('posPayMethod').value, 'posAccountId');
+<?php endif; ?>
 </script>
 
 <?php include 'includes/footer.php'; ?>

@@ -57,6 +57,9 @@ $currentPage = basename($_SERVER['PHP_SELF']);
         </a>
 
         <div class="nav-section">Khata & Accounts</div>
+        <a class="nav-link <?= in_array($currentPage, ['accounts.php', 'account_ledger.php']) ? 'active' : '' ?>" href="accounts.php">
+            <i class="bi bi-bank"></i> Accounts (Cash / Bank)
+        </a>
         <a class="nav-link <?= in_array($currentPage, ['customers.php', 'customer_ledger.php']) ? 'active' : '' ?>" href="customers.php">
             <i class="bi bi-people"></i> Customer Khata
         </a>

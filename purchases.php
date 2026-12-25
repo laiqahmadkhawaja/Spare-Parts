@@ -24,6 +24,9 @@ if (isset($_GET['delete'])) {
         if ($pur['supplier_id']) {
             recalculate_supplier_balance($pdo, (int)$pur['supplier_id']);
         }
+        if (!empty($pur['account_id'])) {
+            recalculate_account_balance($pdo, (int)$pur['account_id']);
+        }
         $pdo->commit();
         set_flash('success', "Purchase {$pur['purchase_no']} deleted and stock/Supplier Khata reversed.");
     }

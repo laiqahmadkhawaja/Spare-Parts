@@ -26,6 +26,28 @@ function toggleSidebar() {
     document.getElementById('spSidebar').classList.toggle('show');
     document.getElementById('sidebarBackdrop').classList.toggle('show');
 }
+
+function syncAccountByPaymentMethod(methodVal, accountSelectId) {
+    const accSel = document.getElementById(accountSelectId);
+    if (!accSel) return;
+    const m = (methodVal || '').toLowerCase();
+    let targetType = '';
+    if (m.includes('jazzcash')) targetType = 'JazzCash';
+    else if (m.includes('easypaisa')) targetType = 'EasyPaisa';
+    else if (m.includes('bank')) targetType = 'Bank';
+    else if (m.includes('cash')) targetType = 'Cash';
+
+    if (!targetType) {
+        accSel.value = '';
+        return;
+    }
+    for (let i = 0; i < accSel.options.length; i++) {
+        if (accSel.options[i].getAttribute('data-type') === targetType) {
+            accSel.selectedIndex = i;
+            break;
+        }
+    }
+}
 </script>
 </body>
 </html>

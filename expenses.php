@@ -6,7 +6,11 @@ $pageTitle = 'Shop Expenses';
 
 if (isset($_GET['delete'])) {
     $id = (int)$_GET['delete'];
+    $old = $pdo->prepare("SELECT account_id FROM expenses WHERE id = ?");
+    $old->execute([$id]);
+    $oldAcc = $old->fetchColumn();
     $pdo->prepare("DELETE FROM expenses WHERE id = ?")->execute([$id]);
+    if ($oldAcc) recalculate_account_balance($pdo, (int)$oldAcc);
     set_flash('success', 'Expense entry deleted.');
     redirect('expenses.php');
 }
@@ -18,17 +22,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_expense'])) {
     $title = trim($_POST['title']);
     $amount = (float)$_POST['amount'];
     $method = trim($_POST['payment_method'] ?? 'Cash');
+    $accountId = !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null;
     $notes = trim($_POST['notes'] ?? '');
 
+    $oldAcc = null;
     if ($id > 0) {
-        $pdo->prepare("UPDATE expenses SET expense_date=?, category=?, title=?, amount=?, payment_method=?, notes=? WHERE id=?")
-            ->execute([$date, $cat, $title, $amount, $method, $notes, $id]);
+        $st = $pdo->prepare("SELECT account_id FROM expenses WHERE id = ?");
+        $st->execute([$id]);
+        $oldAcc = $st->fetchColumn();
+        $pdo->prepare("UPDATE expenses SET expense_date=?, category=?, title=?, amount=?, payment_method=?, account_id=?, notes=? WHERE id=?")
+            ->execute([$date, $cat, $title, $amount, $method, $accountId, $notes, $id]);
         set_flash('success', 'Expense updated.');
     } else {
-        $pdo->prepare("INSERT INTO expenses (expense_date, category, title, amount, payment_method, notes) VALUES (?,?,?,?,?,?)")
-            ->execute([$date, $cat, $title, $amount, $method, $notes]);
+        $pdo->prepare("INSERT INTO expenses (expense_date, category, title, amount, payment_method, account_id, notes) VALUES (?,?,?,?,?,?,?)")
+            ->execute([$date, $cat, $title, $amount, $method, $accountId, $notes]);
         set_flash('success', 'Expense added.');
     }
+    if ($oldAcc && (int)$oldAcc !== $accountId) recalculate_account_balance($pdo, (int)$oldAcc);
+    if ($accountId) recalculate_account_balance($pdo, $accountId);
     redirect('expenses.php');
 }
 
@@ -45,6 +56,7 @@ $expenses = $stmt->fetchAll();
 $totalExp = array_sum(array_column($expenses, 'amount'));
 
 $expCategories = $pdo->query("SELECT * FROM expense_categories ORDER BY name ASC")->fetchAll();
+$accounts = get_accounts($pdo);
 $catSummary = $pdo->query("SELECT category, COUNT(*) as cnt, COALESCE(SUM(amount),0) as total FROM expenses GROUP BY category ORDER BY total DESC")->fetchAll();
 
 include 'includes/header.php';
@@ -138,16 +150,24 @@ include 'includes/header.php';
                         <label class="form-label small fw-semibold">Title / Description *</label>
                         <input type="text" name="title" id="expTitle" class="form-control" required placeholder="e.g. Monthly shop rent or Bilty charges">
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small fw-semibold">Amount *</label>
                         <input type="number" step="0.01" name="amount" id="expAmount" class="form-control" required>
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small fw-semibold">Payment Method</label>
-                        <select name="payment_method" id="expMethod" class="form-select">
-                            <option>Cash</option>
-                            <option>Bank Transfer</option>
-                            <option>JazzCash / Easypaisa</option>
+                        <select name="payment_method" id="expMethod" class="form-select" onchange="syncAccountByPaymentMethod(this.value, 'expAccountId')">
+                            <?php foreach (get_payment_methods(false) as $pm): ?>
+                                <option value="<?= $pm ?>"><?= $pm ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Account</label>
+                        <select name="account_id" id="expAccountId" class="form-select" required>
+                            <?php foreach ($accounts as $acc): ?>
+                                <option value="<?= $acc['id'] ?>" data-type="<?= e($acc['account_type']) ?>"><?= e($acc['account_name']) ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                     <div class="col-12">
@@ -173,6 +193,11 @@ function openExpModal(ex = null) {
     document.getElementById('expTitle').value = ex ? ex.title : '';
     document.getElementById('expAmount').value = ex ? ex.amount : '';
     document.getElementById('expMethod').value = ex ? ex.payment_method : 'Cash';
+    if (ex && ex.account_id) {
+        document.getElementById('expAccountId').value = ex.account_id;
+    } else {
+        syncAccountByPaymentMethod(document.getElementById('expMethod').value, 'expAccountId');
+    }
     document.getElementById('expNotes').value = ex ? (ex.notes || '') : '';
     new bootstrap.Modal(document.getElementById('expModal')).show();
 }

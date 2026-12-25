@@ -38,6 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $refSaleId = !empty($_POST['sale_id']) ? (int)$_POST['sale_id'] : null;
     $returnDate = $_POST['return_date'] ?: date('Y-m-d');
     $refundMethod = $_POST['refund_method'] === 'cash_refund' ? 'cash_refund' : 'credit_khata';
+    $accountId = ($refundMethod === 'cash_refund' && !empty($_POST['account_id'])) ? (int)$_POST['account_id'] : null;
     $notes = trim($_POST['notes'] ?? '');
 
     $prodIds = $_POST['product_id'] ?? [];
@@ -64,9 +65,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $pdo->beginTransaction();
         $oldCustomerId = null;
+        $oldAccountId = null;
 
         if ($editId > 0 && $editReturn) {
             $oldCustomerId = $editReturn['customer_id'] ? (int)$editReturn['customer_id'] : null;
+            $oldAccountId = !empty($editReturn['account_id']) ? (int)$editReturn['account_id'] : null;
             // Reverse old returned stock
             $oldItems = $pdo->prepare("SELECT product_id, qty FROM sale_return_items WHERE return_id = ?");
             $oldItems->execute([$editId]);
@@ -75,13 +78,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($oi['product_id']) $deduct->execute([(float)$oi['qty'], (int)$oi['product_id']]);
             }
             $pdo->prepare("DELETE FROM sale_return_items WHERE return_id = ?")->execute([$editId]);
-            $pdo->prepare("UPDATE sale_returns SET sale_id=?, customer_id=?, return_date=?, total_amount=?, refund_method=?, notes=? WHERE id=?")
-                ->execute([$refSaleId, $customerId, $returnDate, $totalAmount, $refundMethod, $notes, $editId]);
+            $pdo->prepare("UPDATE sale_returns SET sale_id=?, customer_id=?, return_date=?, total_amount=?, refund_method=?, account_id=?, notes=? WHERE id=?")
+                ->execute([$refSaleId, $customerId, $returnDate, $totalAmount, $refundMethod, $accountId, $notes, $editId]);
             $retId = $editId;
         } else {
             $retNo = generate_code($pdo, 'sale_returns', 'return_no', 'RET');
-            $pdo->prepare("INSERT INTO sale_returns (return_no, sale_id, customer_id, return_date, total_amount, refund_method, notes) VALUES (?,?,?,?,?,?,?)")
-                ->execute([$retNo, $refSaleId, $customerId, $returnDate, $totalAmount, $refundMethod, $notes]);
+            $pdo->prepare("INSERT INTO sale_returns (return_no, sale_id, customer_id, return_date, total_amount, refund_method, account_id, notes) VALUES (?,?,?,?,?,?,?,?)")
+                ->execute([$retNo, $refSaleId, $customerId, $returnDate, $totalAmount, $refundMethod, $accountId, $notes]);
             $retId = (int)$pdo->lastInsertId();
         }
 
@@ -101,6 +104,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($customerId) {
             recalculate_customer_balance($pdo, $customerId);
+        }
+        if ($oldAccountId && $oldAccountId !== $accountId) {
+            recalculate_account_balance($pdo, $oldAccountId);
+        }
+        if ($accountId) {
+            recalculate_account_balance($pdo, $accountId);
         }
 
         $pdo->commit();
@@ -128,7 +137,7 @@ include 'includes/header.php';
         <form method="POST">
             <input type="hidden" name="sale_id" value="<?= $saleId ?: '' ?>">
             <div class="row g-3 mb-3">
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Customer</label>
                     <select name="customer_id" class="form-select">
                         <option value="">Walk-in Cash Customer</option>
@@ -137,15 +146,23 @@ include 'includes/header.php';
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Return Date</label>
                     <input type="date" name="return_date" class="form-control" value="<?= e($editReturn['return_date'] ?? date('Y-m-d')) ?>">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label fw-semibold">Refund Method</label>
                     <select name="refund_method" class="form-select">
                         <option value="credit_khata" <?= ($editReturn['refund_method'] ?? '') === 'credit_khata' ? 'selected' : '' ?>>Credit to Customer Khata</option>
                         <option value="cash_refund" <?= ($editReturn['refund_method'] ?? '') === 'cash_refund' ? 'selected' : '' ?>>Cash Refund Paid</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-semibold">Refund Account (if Cash)</label>
+                    <select name="account_id" class="form-select">
+                        <?php foreach (get_accounts($pdo) as $acc): ?>
+                            <option value="<?= $acc['id'] ?>" <?= (($editReturn['account_id'] ?? '') == $acc['id']) ? 'selected' : '' ?>><?= e($acc['account_name']) ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
             </div>

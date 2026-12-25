@@ -25,6 +25,9 @@ if (isset($_GET['delete'])) {
         if ($ret['customer_id']) {
             recalculate_customer_balance($pdo, (int)$ret['customer_id']);
         }
+        if (!empty($ret['account_id'])) {
+            recalculate_account_balance($pdo, (int)$ret['account_id']);
+        }
         $pdo->commit();
         set_flash('success', "Return {$ret['return_no']} deleted and stock/Khata reversed.");
     }

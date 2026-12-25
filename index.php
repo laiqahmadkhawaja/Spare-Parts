@@ -25,6 +25,10 @@ $lowStockCount = $pdo->query("SELECT COUNT(*) FROM products WHERE stock_qty <= m
 // Recent Sales
 $recentSales = $pdo->query("SELECT s.*, COALESCE(c.name, 'Walk-in Cash Customer') as customer_name FROM sales s LEFT JOIN customers c ON s.customer_id = c.id ORDER BY s.id DESC LIMIT 6")->fetchAll();
 
+// Accounts Summary
+recalculate_all_accounts($pdo);
+$accountsSummary = get_accounts($pdo);
+
 include 'includes/header.php';
 ?>
 
@@ -110,6 +114,23 @@ include 'includes/header.php';
             </div>
         </div>
     </div>
+</div>
+
+<!-- Accounts Balance Strip -->
+<div class="row g-2 mb-4">
+    <?php foreach ($accountsSummary as $acc): ?>
+    <div class="col-6 col-md-3">
+        <a href="account_ledger.php?id=<?= $acc['id'] ?>" class="card stat-card text-decoration-none text-dark h-100">
+            <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="small text-muted"><?= e($acc['account_name']) ?></div>
+                    <div class="fw-bold <?= $acc['current_balance'] >= 0 ? 'text-primary' : 'text-danger' ?>"><?= money($acc['current_balance']) ?></div>
+                </div>
+                <span class="badge bg-light text-dark border"><?= e($acc['account_type']) ?></span>
+            </div>
+        </a>
+    </div>
+    <?php endforeach; ?>
 </div>
 
 <div class="row g-3">
