@@ -63,6 +63,15 @@ try {
 
     // Automatically run any pending migrations in /migrations/*.php
     require_once __DIR__ . '/migrate.php';
+
+    // Global Authentication Guard (protects all web pages & POST actions)
+    if (php_sapi_name() !== 'cli') {
+        $scriptName = basename($_SERVER['PHP_SELF'] ?? '');
+        if (!in_array($scriptName, ['login.php', 'logout.php'], true) && empty($_SESSION['user_id'])) {
+            header('Location: login.php');
+            exit;
+        }
+    }
 } catch (PDOException $e) {
     die("<div style='font-family:sans-serif;padding:20px;background:#fee;color:#900;border:1px solid #c00;margin:20px;border-radius:8px;'>
         <h3>Database Connection / Setup Error</h3>

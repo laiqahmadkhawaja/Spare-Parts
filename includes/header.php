@@ -80,6 +80,12 @@ $currentPage = basename($_SERVER['PHP_SELF']);
         <a class="nav-link <?= $currentPage === 'settings.php' ? 'active' : '' ?>" href="settings.php">
             <i class="bi bi-sliders"></i> Shop Settings
         </a>
+        <a class="nav-link <?= $currentPage === 'users.php' ? 'active' : '' ?>" href="users.php">
+            <i class="bi bi-shield-lock"></i> Users & Passwords
+        </a>
+        <a class="nav-link text-danger mt-2" href="logout.php">
+            <i class="bi bi-box-arrow-right"></i> Logout
+        </a>
     </nav>
 </aside>
 
@@ -95,8 +101,14 @@ $currentPage = basename($_SERVER['PHP_SELF']);
             </div>
         </div>
         <div class="d-flex align-items-center gap-2">
+            <span class="small text-muted d-none d-md-inline">
+                <i class="bi bi-person-circle me-1"></i><?= e($_SESSION['user_name'] ?? 'Admin') ?>
+            </span>
             <a href="pos.php" class="btn btn-primary btn-sm fw-semibold">
                 <i class="bi bi-plus-circle me-1"></i> <span class="d-none d-sm-inline">New POS</span> Bill
+            </a>
+            <a href="logout.php" class="btn btn-outline-danger btn-sm" title="Logout">
+                <i class="bi bi-box-arrow-right"></i>
             </a>
         </div>
     </header>
