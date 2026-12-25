@@ -191,16 +191,16 @@ include 'includes/header.php';
     <table class="r-meta-table">
         <tr>
             <td><span class="r-bold">Bill #:</span> <?= e($sale['invoice_no']) ?></td>
-            <td class="r-right"><span class="r-bold">Date:</span> <?= e($sale['sale_date']) ?></td>
+            <td class="r-right" style="white-space:nowrap;"><span class="r-bold">Date:</span> <?= e($sale['sale_date']) ?></td>
         </tr>
         <tr>
             <td><span class="r-bold">Customer:</span> <?= e($sale['cust_name'] ?: 'Walk-in Cash') ?></td>
-            <td class="r-right"><span class="r-bold">Type:</span> <?= ucfirst(e($sale['sale_type'])) ?></td>
+            <td class="r-right" style="white-space:nowrap;"><span class="r-bold">Type:</span> <?= ucfirst(e($sale['sale_type'])) ?></td>
         </tr>
         <?php if ($sale['shop_name'] || $sale['cust_phone']): ?>
         <tr>
             <td><?= e($sale['shop_name']) ?></td>
-            <td class="r-right"><?= $sale['cust_phone'] ? 'Ph: ' . e($sale['cust_phone']) : '' ?></td>
+            <td class="r-right" style="white-space:nowrap;"><?= $sale['cust_phone'] ? 'Ph: ' . e($sale['cust_phone']) : '' ?></td>
         </tr>
         <?php endif; ?>
     </table>
@@ -255,18 +255,18 @@ include 'includes/header.php';
         </tr>
         <?php endif; ?>
         <tr class="r-grand-row">
-            <td>GRAND TOTAL:</td>
+            <td><?= $sale['customer_id'] ? 'GRAND TOTAL:' : 'BILL AMOUNT:' ?></td>
             <td class="r-right"><?= money($sale['grand_total']) ?></td>
         </tr>
         <tr>
-            <td style="padding-top:4px;">Paid (<?= e($sale['payment_method']) ?>):</td>
+            <td class="r-bold" style="padding-top:4px;">Paid Amount (<?= e($sale['payment_method']) ?>):</td>
             <td class="r-right r-bold" style="padding-top:4px;"><?= money($sale['paid_amount']) ?></td>
         </tr>
+        <?php if ($sale['customer_id']): ?>
         <tr>
             <td>Bill Balance Due:</td>
             <td class="r-right r-bold"><?= money($sale['due_amount']) ?></td>
         </tr>
-        <?php if ($sale['customer_id']): ?>
         <tr>
             <td class="r-bold">Total Customer Khata:</td>
             <td class="r-right r-bold"><?= money($sale['cust_balance']) ?></td>

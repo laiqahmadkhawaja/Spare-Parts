@@ -45,6 +45,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_bill'])) {
     $grandTotal = max(0, $subtotal - $discount + $extraCharges);
     $dueAmount = $grandTotal - $paidAmount;
 
+    // Walk-in customer cannot have Udhaar (balance due)
+    if ($customerId === null && ($paidAmount + 0.001) < $grandTotal) {
+        set_flash('danger', 'Walk-in Cash Customer ko udhar nahi ja sakta. Poori payment enter karein ya registered Customer select karein.');
+        redirect($editId ? "pos.php?edit_id={$editId}" : 'pos.php');
+    }
+    if ($customerId === null && stripos($paymentMethod, 'Credit') !== false) {
+        $paymentMethod = 'Cash';
+    }
+
     try {
         $pdo->beginTransaction();
         $oldCustomerId = null;
@@ -301,9 +310,12 @@ include 'includes/header.php';
                     </div>
                 </div>
 
-                <div class="d-flex justify-content-between align-items-center mb-2 small">
+                <div class="d-flex justify-content-between align-items-center mb-1 small">
                     <span>Balance Due (Khata):</span>
                     <strong id="dueDisplay" class="text-danger fs-6">0</strong>
+                </div>
+                <div id="walkinWarning" class="alert alert-danger py-1 px-2 small mb-2 d-none">
+                    <i class="bi bi-exclamation-triangle me-1"></i>Walk-in customer ko udhar nahi ja sakta. Full payment karein ya Customer select karein.
                 </div>
 
                 <input type="text" name="notes" class="form-control form-control-sm mb-3" value="<?= e($editSale['notes'] ?? '') ?>" placeholder="Bill note / Vehicle number (optional)">
@@ -392,10 +404,21 @@ function onCustomerChange() {
     const type = opt.getAttribute('data-type') || 'retail';
     const bal = parseFloat(opt.getAttribute('data-balance') || 0);
     const badge = document.getElementById('custBalanceBadge');
+    const payMethodSel = document.getElementById('posPayMethod');
+    const creditOpt = Array.from(payMethodSel.options).find(o => o.value.toLowerCase().includes('credit'));
+
     if (sel.value) {
         badge.innerHTML = `Prev Khata: <strong class="${bal > 0 ? 'text-danger' : 'text-success'}">${currency} ${bal.toLocaleString()}</strong>`;
+        if (creditOpt) creditOpt.disabled = false;
     } else {
-        badge.innerHTML = '';
+        badge.innerHTML = '<span class="text-success">Cash Only (No Udhaar)</span>';
+        if (creditOpt) {
+            creditOpt.disabled = true;
+            if (payMethodSel.value === creditOpt.value) {
+                payMethodSel.value = 'Cash';
+                syncAccountByPaymentMethod('Cash', 'posAccountId');
+            }
+        }
     }
     document.getElementById('saleTypeSelect').value = type;
     onSaleTypeChange(true);
@@ -441,20 +464,55 @@ function renderCart() {
     recalcTotals();
 }
 
-function recalcTotals() {
+function recalcTotals(autoFillWalkin = true) {
     let sub = 0;
     cart.forEach(i => sub += (i.qty * i.rate));
     const disc = parseFloat(document.getElementById('discountInput').value) || 0;
     const extra = parseFloat(document.getElementById('extraInput').value) || 0;
     const grand = Math.max(0, sub - disc + extra);
-    const paid = parseFloat(document.getElementById('paidInput').value) || 0;
+
+    const isWalkin = !document.getElementById('customerSelect').value;
+    const paidEl = document.getElementById('paidInput');
+    if (isWalkin && autoFillWalkin) {
+        paidEl.value = grand;
+    }
+
+    const paid = parseFloat(paidEl.value) || 0;
     const due = grand - paid;
 
     document.getElementById('subtotalDisplay').innerText = currency + ' ' + sub.toLocaleString();
     document.getElementById('grandTotalDisplay').innerText = currency + ' ' + grand.toLocaleString();
     document.getElementById('dueDisplay').innerText = currency + ' ' + due.toLocaleString();
     document.getElementById('itemsJson').value = JSON.stringify(cart);
+
+    const warn = document.getElementById('walkinWarning');
+    if (isWalkin && (paid + 0.001) < grand) {
+        warn.classList.remove('d-none');
+    } else {
+        warn.classList.add('d-none');
+    }
 }
+
+document.getElementById('paidInput').addEventListener('input', function() {
+    recalcTotals(false);
+});
+
+document.getElementById('posForm').addEventListener('submit', function(e) {
+    const isWalkin = !document.getElementById('customerSelect').value;
+    if (isWalkin) {
+        let sub = 0;
+        cart.forEach(i => sub += (i.qty * i.rate));
+        const disc = parseFloat(document.getElementById('discountInput').value) || 0;
+        const extra = parseFloat(document.getElementById('extraInput').value) || 0;
+        const grand = Math.max(0, sub - disc + extra);
+        const paid = parseFloat(document.getElementById('paidInput').value) || 0;
+        if ((paid + 0.001) < grand) {
+            e.preventDefault();
+            document.getElementById('walkinWarning').classList.remove('d-none');
+            alert('Walk-in Cash Customer ko udhar nahi ja sakta! Poori payment enter karein ya registered Customer select karein.');
+        }
+    }
+});
 
 function payFull() {
     let sub = 0;
@@ -502,6 +560,11 @@ function escapeHtml(text) {
 // Initialize
 onSaleTypeChange(false);
 renderCart();
+if (!document.getElementById('customerSelect').value) {
+    const creditOpt = Array.from(document.getElementById('posPayMethod').options).find(o => o.value.toLowerCase().includes('credit'));
+    if (creditOpt) creditOpt.disabled = true;
+    document.getElementById('custBalanceBadge').innerHTML = '<span class="text-success">Cash Only (No Udhaar)</span>';
+}
 <?php if (!$editId || empty($editSale['account_id'])): ?>
 syncAccountByPaymentMethod(document.getElementById('posPayMethod').value, 'posAccountId');
 <?php endif; ?>
